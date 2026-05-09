@@ -1,65 +1,272 @@
-# Android Exercise
+# GitBrowse
 
-## Github Explorer
+A small Android app for browsing public GitHub repositories. Built with
+Jetpack Compose, Hilt and a clean multi-module architecture in which the
+entire data pipeline lives behind a process-isolated SDK.
 
-#### Your mission: Build a small Android app that lets people browse public Github repos and dive into the details of any repo that catches their eye.
+The user-visible behaviour is intentionally focused:
 
-### Must-have features
-1. Repositories screen
-	- Two-column grid of public repositories. Each column element (repository) should display name, owner avatar and short description.
-	- Top app-bar title: “Github Repositories”.
-	- Tapping an element navigates to the corresponding details screen.
+- A two-column grid of repositories (`RepositoriesScreen`) with the
+  owner avatar, name and short description on each card.
+- A search field that filters by GitHub language qualifier
+  (`language:kotlin`, `language:rust`, ...).
+- A sort menu (most stars / recently updated / most forks).
+- Pull-to-refresh and tap-to-open behaviour.
+- A details screen (`RepositoryDetailScreen`) that ellipsises the repo
+  name in the app-bar and shows description, language, stars, forks,
+  watchers, open issues, license, topics and a relative "updated"
+  timestamp.
+- A splash screen that waits for the data pipeline to be ready (with a
+  3-second hard timeout so a stuck bind never blocks the UI).
+- An offline mode that falls back to the on-disk cache and surfaces a
+  "Showing cached results" banner.
 
-2. Repository details screen
-	- Shows the selected repo’s info: name, description, statistics like stars and forks, last update, and anything else you find relevant.
-	- App-bar title = repo name (ellipsised if too long).
+## How to build and run
 
-3. Search by language **OR** sort options (pick one)
-	<ol type="a">
-	<li>A search box at the top of the Repositories screen lets the user filter repos by programming language (e.g. “kotlin”, “Rust”).</li>
-	<li>Toolbar button opens a menu/dialog letting users order the list by stars, last updated, forks—or combine them if you’d like.</li>
-	</ol>
+Requirements:
 
-### Nice-to-have extras (pick any, all, or none)
-1. Pull-to-refresh on the list.
-2. Offline mode so the list still appears without network.
-3. Shared element transition from list to details screen.
+- Android Studio Otter Feature Drop or newer (AGP 9.2.0).
+- A real **JDK** (not a JRE) on the Gradle daemon's path. Android Studio's
+  bundled JBR works out of the box. See "JDK pinning" below if you hit
+  `jlink executable ... does not exist` when building.
+- An Android device or emulator running API 31+ (Android 12+).
 
-### Ground rules and recommendations
-1. You can use the public Github API (either [REST](https://docs.github.com/en/rest?apiVersion=2022-11-28) or [GraphQL](https://docs.github.com/en/graphql)) with no authentication. Just be mindful that unauthenticated requests have rate limits ([REST](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api?apiVersion=2022-11-28&versionId=free-pro-team%40latest&category=repos&subcategory=repos) and [GraphQL](https://docs.github.com/en/graphql/overview/rate-limits-and-node-limits-for-the-graphql-api?versionId=free-pro-team%40latest&productId=graphql)).
-2. Use whatever libraries, patterns, and data-storage solutions you’re comfortable with (Keep external dependencies reasonable). 
-3. Kotlin + Jetpack Compose are encouraged but not mandatory. KMP and CMP are also accepted.
-4. It's OK (actually good) to use AI tools – just be ready to walk us through any generated code or decisions. We expect clean, well-structured code that you understand thoroughly. 
-5. Time box yourself. Ship what you can; We recommend spending 3-4 hours on this exercise (with AI). Ship what you can—polish over breadth is preferred.
-6. Commit your work regularly with clear, descriptive commit messages. 
+```bash
+./gradlew :app:assembleDebug
+./gradlew :app:installDebug
+```
 
-### What we're looking for
-We want to understand your development and architecture skills. Focus on demonstrating how you structure code, make technical decisions, and solve problems. We'd rather see a well-architected solution with fewer features than a rushed implementation of everything.
+Run all unit tests in one shot:
 
-Specifically, we'll be evaluating:
+```bash
+./gradlew :sdk:testDebugUnitTest :app:testDebugUnitTest
+```
 
-- Android Fundamentals: Proficient use of Jetpack Compose and modern Kotlin features.
-- User Experience: Proper loading states, error handling (network failures, empty results), and intuitive interactions.
-- Code Quality: Clean, readable, well-structured code with appropriate comments where needed.
-- Professional Practices: Clear git history and project documentation.
+### Optional: GitHub token
 
-### Your Submission
+The app uses the public, unauthenticated GitHub REST API. Anonymous
+access is rate-limited to 10 search requests per minute, which is fine
+for casual use but easy to exhaust during development. To raise the
+limit to 5 000 req/hour, drop a personal access token (any classic PAT
+with no scopes works for read-only search) into `local.properties`:
 
-Please include a brief **README.md** in your project explaining:
-- How to build and run the app
-- Key architectural decisions you made
-- Any trade-offs or areas you'd improve with more time
-- Ensure the code is on main branch
+```
+GITHUB_TOKEN=ghp_your_token_here
+```
 
-We are assuming you'll use AI, please ensure:
-- You share an AI.md file with all the prompts used for the exercise - **This is not optional** and will allows us to understand better if you know what you're doing or not.
-- Also share any configuration files: AGENTS.md, CLAUDE.md, SKILL.md, relevant MCPs or any Al configuration file that was used
+The token is read at build time, baked into `BuildConfig.GITHUB_TOKEN`
+inside the `:sdk` module and added by an OkHttp interceptor as
+`Authorization: Bearer <token>`. `local.properties` is git-ignored.
 
-**Checklist:**
+## Project layout
 
-Have you implemented all the must-have features?
-- [ ] Yes
-- [ ] No
+```
+GitBrowse/
+├── app/                # UI layer, ViewModels, navigation graph,
+│   └── …               # MainActivity, splash gating, app-level Hilt.
+├── sdk/                # Library module: business logic + IPC + service.
+│   └── …               # The :app module talks ONLY to the GitBrowseSdk
+│                       # interface (com.duna.gitbrowse.sdk.GitBrowseSdk).
+└── agents/             # Project conventions (Hilt, ViewModels, Compose,
+                        # Testing) consumed by the contributing agents.
+```
 
+### Process model
 
-Questions or need clarification? Feel free to reach out. Good luck, and we look forward to discussing your solution!
+Two processes:
+
+- **UI process (default).** Runs `MainActivity`, all Composables, all
+  ViewModels and the SDK *client* code. Never loads Retrofit, OkHttp or
+  DataStore.
+- **`:repo` process.** Started lazily by `bindService` to
+  `RepoService`. Hosts the entire business layer (Retrofit, DataStore,
+  WorkManager). A crash here cannot take down the UI.
+
+Communication between the two is plain `Messenger`. Each request gets a
+monotonically-increasing `requestId` that the client uses to correlate
+the eventual reply with a `CompletableDeferred`. Wire types are
+hand-rolled `Parcelable`s (see `internal/ipc/Parcels.kt`) — we don't
+use `kotlin-parcelize` because it doesn't yet integrate with AGP 9's
+built-in Kotlin path.
+
+```
+┌────────────────────┐                         ┌──────────────────────────┐
+│   :app process     │                         │     :repo process        │
+│                    │                         │                          │
+│ Composable        ─┼──hiltViewModel()───►   │  RepoService             │
+│  ▼                │                         │   • Messenger handler    │
+│ ViewModel         │                         │   • Coroutine dispatcher │
+│  ▼                │                         │   • Hilt @AndroidEntryPoint
+│ GitBrowseSdk ◄────┼── Bundle requests ─────►│  RequestDispatcher       │
+│   (interface)     │                         │   ▼                      │
+│  ▼                │                         │  UseCases                │
+│ GitBrowseSdkImpl ◄┼── Parcelable replies ──┤   ▼                      │
+│   • RepoServiceClient                       │  GithubRepository        │
+│   • bind/unbind                             │   ▼                      │
+│   • requestId map                           │  GithubApi (Retrofit)    │
+│                    │                         │  RepoCacheDataStore      │
+└────────────────────┘                         │  WorkManager (refresh)   │
+                                               └──────────────────────────┘
+```
+
+### Module responsibilities
+
+#### `:sdk`
+
+Public surface (everything else is `internal`):
+
+- `GitBrowseSdk` — suspending interface returning `SdkResult<T>`.
+- `model.Repo`, `model.RepoDetail`, `model.RepoPage`,
+  `model.SortOption`, `model.ConnectionState`, `model.SdkError`.
+- `GitBrowseSdk.create(context)` factory.
+
+Internal layout:
+
+```
+sdk/src/main/java/com/duna/gitbrowse/sdk/
+├── GitBrowseSdk.kt            # public interface + factory
+├── model/                     # public domain models
+└── internal/
+    ├── client/                # GitBrowseSdkImpl + RepoServiceClient
+    ├── data/
+    │   ├── cache/             # DataStore-backed JSON cache
+    │   ├── remote/            # Retrofit GithubApi + DTOs + mappers
+    │   ├── repository/        # GithubRepositoryImpl
+    │   └── work/              # RefreshFirstPageWorker
+    ├── di/                    # Hilt modules (Network, Cache, Domain)
+    ├── domain/                # Repository + DataResult + use cases
+    ├── ipc/                   # IpcContract + Parcelable wire types
+    └── service/               # RepoService + RequestDispatcher
+```
+
+#### `:app`
+
+```
+app/src/main/java/com/duna/gitbrowse/
+├── app/                       # MainActivity, GitBrowseApp, Navigation
+├── di/                        # SdkBindingModule (Hilt @Provides for the SDK)
+└── ui/
+    ├── common/                # Shared Loading/Error/Empty composables
+    ├── detail/                # Detail screen + ViewModel (+ sections, components)
+    ├── repositories/          # List screen + ViewModel (+ sections, components)
+    └── theme/                 # Material 3 + dynamic colour fallback
+```
+
+### Caching strategy
+
+`RepoCacheDataStore` is a thin wrapper over a single `DataStore<CacheSnapshot>`
+file containing two maps:
+
+- `pages: Map<PageKey, CachedPage>` keyed on `language|sort|page`.
+- `details: Map<String, CachedRepoDetail>` keyed on `owner/name`.
+
+Each cached entry carries `cachedAtEpochSeconds`. The repository
+considers a page fresh for 5 minutes; outside that window it tries the
+network and only falls back to cache on failure. Detail fetches always
+hit the network when possible but return the cache on `IOException`.
+
+The end result: second app launches show the previous list instantly,
+and the offline experience is a normal browsing experience with an
+"Showing cached results" banner.
+
+### Background refresh
+
+`RefreshFirstPageWorker` is a `@HiltWorker` enqueued by the service on
+its first start (every 30 minutes, network-required, idempotent via
+`ExistingPeriodicWorkPolicy.KEEP`). It revalidates the first page so
+the cache stays warm even when the app isn't open.
+
+WorkManager is configured by the service implementing
+`Configuration.Provider`; the default startup initialiser is removed
+from the manifest so WorkManager only spins up inside `:repo`.
+
+### Pagination
+
+Manual: the ViewModel asks the SDK for `page = N`, the SDK returns a
+`RepoPage(items, page, nextPage, totalCount)`. When the grid scrolls
+within six rows of the end, the ViewModel calls `onLoadMore()` which
+requests `page = N + 1`. The SDK (and the GitHub Search API) cap out at
+1 000 results — `nextPage` becomes `null` once we hit that ceiling.
+
+### Splash gating
+
+`MainActivity.installSplashScreen()` keeps the system splash visible
+until either:
+
+1. `sdk.connectionState.value == ConnectionState.Connected`, or
+2. 3 000 ms have elapsed since `onCreate`.
+
+The hard timeout means a misbehaving service can't keep the user on
+the splash forever; if the SDK then still isn't ready, the
+`RepositoriesScreen` will surface its own `Error` state with a
+"Try again" button.
+
+## Testing
+
+Two unit-test suites:
+
+- **`:sdk/src/test`** — JVM unit tests over the data layer:
+  - `GithubRepositoryImplTest` (cache hit / miss / network fallback /
+    HTTP 403 handling) using a real `RepoCacheDataStore` over an
+    in-memory fake DataStore and a mocked `GithubApi`.
+  - `QueryBuilderTest`, `RemoteMappersTest`, `CacheMappersTest`,
+    `UseCasesTest` — pure-Kotlin checks of the small helpers.
+  - `ParcelsTest` — Robolectric round-trip of every `Parcelable` wire
+    type through a real `android.os.Parcel`.
+
+- **`:app/src/test`** — ViewModel tests driven by a `FakeGitBrowseSdk`:
+  - `RepositoriesViewModelTest` exercises Loading → Success / Error,
+    pagination, sort changes and cache-banner behaviour.
+  - `RepositoryDetailViewModelTest` exercises Loading → Success / Error
+    (under Robolectric so navigation-testing's `Uri.encode` works).
+
+Per the project conventions in `agents/testing.md`, tests use **fakes**
+for our own collaborators and only fall back to mocks at external
+boundaries (`GithubApi`).
+
+## Key decisions and trade-offs
+
+- **Why a separate process?** Isolating Retrofit, DataStore and the
+  background workers in `:repo` keeps the UI process small and makes a
+  hard crash in the data pipeline survivable. The cost is the IPC
+  marshalling layer; the benefit is realistic prod separation between
+  business and presentation.
+- **Why an SDK module?** Putting the bound service, Messenger client
+  and domain layer behind a single `GitBrowseSdk` interface means the
+  `:app` module never sees the IPC boilerplate. If the team later
+  wants to back the SDK with a different transport (gRPC, in-process
+  callable, etc.) only the SDK has to change.
+- **Why hand-rolled `Parcelable`?** `kotlin-parcelize` has known
+  integration issues with AGP 9 built-in Kotlin (Aug 2025–early 2026
+  releases). With four wire types the bookkeeping cost was manageable
+  and made the build configuration clean.
+- **Why `@Provides` for everything (not `@Inject` constructors)?** The
+  agent rule in `agents/dependency-injection.md` is that every
+  dependency in `SingletonComponent` is constructed in a Hilt module —
+  this keeps the graph explicit and discoverable.
+- **Why kotlinx-serialization JSON for the cache, not Proto?** Two
+  small maps; JSON is what we already use for Retrofit; the cache file
+  stays human-readable for debugging. If data shape ever grows we can
+  swap to Proto without touching callers.
+- **Pagination over IPC**, not Paging 3. Paging 3's `PagingData` flow
+  is awkward to ferry across a Messenger boundary; manual pagination
+  with `nextPage` cursors is much simpler and matches GitHub's API.
+
+### Areas I'd improve given more time
+
+- **Reuse the Repo summary on the detail screen.** Today the detail
+  screen waits for the network/cache fetch to render anything. We
+  could thread the tapped `Repo` through the nav arg (or a shared
+  ViewModel) so the header renders instantly while the rest of the
+  fields enrich asynchronously.
+- **Shared element transition** between the grid card and the detail
+  header, now that `androidx.compose.animation.SharedTransitionScope`
+  is stable.
+- **Macro-benchmark + Baseline Profile** for the cold-start path so we
+  can quantify the splash gate budget rather than handwave it at
+  3 seconds.
+- **Migrate to Kotlin 2.3 / KSP 2.3.x** so we can drop the
+  `android.disallowKotlinSourceSets=false` workaround and use
+  `kotlin-parcelize` instead of hand-written `Parcelable`s.
+- **More integration coverage** of `RepoServiceClient` (bind /
+  unbind / disconnect / rebind paths) using `Robolectric.buildService`.

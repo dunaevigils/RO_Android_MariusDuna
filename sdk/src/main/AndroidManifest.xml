@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application>
+
+        <!--
+          The bound Service that hosts the entire business layer.
+          Lives in its own process so that the UI process never loads
+          Retrofit / DataStore / WorkManager and is shielded from heavy
+          allocations and crashes inside the data pipeline.
+        -->
+        <service
+            android:name="com.duna.gitbrowse.sdk.internal.service.RepoService"
+            android:exported="false"
+            android:process=":repo" />
+
+        <!--
+          We disable WorkManager's default startup-initializer because
+          we want WorkManager to run inside the :repo process so workers
+          share the service's Hilt graph.  The service implements
+          Configuration.Provider and initialises WorkManager on demand.
+        -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
+    </application>
+</manifest>

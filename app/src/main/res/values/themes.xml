@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+
+    <style name="Theme.GitBrowse" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!--
+      Splash theme: applied to MainActivity so the SplashScreen API
+      can render the brand mark while the SDK binds and the first
+      page is loaded from cache.  Once content is ready the activity
+      switches to Theme.GitBrowse.
+    -->
+    <style name="Theme.GitBrowse.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="windowSplashScreenAnimationDuration">300</item>
+        <item name="postSplashScreenTheme">@style/Theme.GitBrowse</item>
+    </style>
+</resources>
